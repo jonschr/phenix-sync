@@ -1,3 +1,7 @@
+## 1.6.2
+
+- Commented out the red "(Required)" label suffix in the Find a Suite form stylesheet, preserving the rule for future use and leaving all other form styles unchanged.
+
 ## 1.6.1
 
 - Treat `none` booking values as empty during professional sync and suppress placeholder booking buttons in the location shortcode.

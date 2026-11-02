@@ -84,12 +84,14 @@
 	margin: 0 0 8px;
 }
 
+/*
 #findasuite_widget label::after {
 	color: var(--phenix-fas-accent);
 	content: " (Required)";
 	font-size: 13px;
 	font-weight: 400;
 }
+*/
 
 #findasuite_widget input[type="text"],
 #findasuite_widget select {

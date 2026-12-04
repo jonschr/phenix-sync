@@ -606,7 +606,7 @@ function phenixsync_handle_run_locations_sync() {
 		exit;
 	}
 
-	$run_id = phenixsync_locations_sync_init();
+	$run_id = phenixsync_locations_sync_init( '', 0, 'manual' );
 
 	if ( $run_id ) {
 		$status = 'started';

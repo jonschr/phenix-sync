@@ -1,7 +1,7 @@
 <?php
 
 define( 'PHENIXSYNC_DEBUG_DB_VERSION', '2' );
-define( 'PHENIXSYNC_DEBUG_HISTORY_LIMIT', 5 );
+define( 'PHENIXSYNC_DEBUG_HISTORY_LIMIT', 10 );
 
 /**
  * Return the site-specific debug log table name.

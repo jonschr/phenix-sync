@@ -54,6 +54,23 @@ add_filter( 'manage_locations_posts_columns', 'phenix_locations_custom_columns' 
 add_filter( 'manage_edit-locations_sortable_columns', 'phenix_locations_sortable_columns' );
 add_action( 'pre_get_posts', 'phenix_locations_orderby' );
 add_filter( 'posts_search', 'phenix_locations_admin_search_s3_index', 20, 2 );
+add_filter( 'relevanssi_search_ok', 'phenix_locations_admin_s3_search_use_native_query', 20, 2 );
+add_filter( 'relevanssi_admin_search_ok', 'phenix_locations_admin_s3_search_use_native_query', 20, 2 );
+
+/** Keep Relevanssi from replacing exact numeric S3 results with text matches. */
+function phenix_locations_admin_s3_search_use_native_query( $search_ok, $query ) {
+	if (
+		is_admin()
+		&& $query->is_main_query()
+		&& 'locations' === $query->get( 'post_type' )
+		&& $query->is_search()
+		&& ctype_digit( trim( (string) $query->get( 's' ) ) )
+	) {
+		return false;
+	}
+
+	return $search_ok;
+}
 
 /**
  * Include an exact S3 index match in the normal Locations admin search.

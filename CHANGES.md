@@ -1,3 +1,12 @@
+## 1.7.0
+
+- Switched location and professional API fetches to cache.salonsuitesolutions.com using GET requests without timestamp parameters or no-cache headers.
+- Updated notification resync links to use the cache hostname.
+- Recorded daily, manual backend, external request, and automatic retry sources, plus the requested location ID and external REST route in sync history.
+- Increased retained history to 10 responses per location and sync type.
+- Added response comparisons limited to site-relevant fields, grouped by record ID, with unchanged entries labeled “No differences found.”
+- Fixed numeric S3 index searches in the Locations admin when Relevanssi admin search is enabled.
+
 ## 1.6.2
 
 - Commented out the red "(Required)" label suffix in the Find a Suite form stylesheet, preserving the rule for future use and leaving all other form styles unchanged.

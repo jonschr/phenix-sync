@@ -35,6 +35,18 @@ function phenixsync_get_full_sync_status() {
 	return is_array( $status ) ? $status : array();
 }
 
+/** Return the trigger for this pipeline attempt, preserving manually started runs. */
+function phenixsync_get_pipeline_sync_source( $run_id, $retry_attempt = 0 ) {
+	if ( $retry_attempt > 0 ) {
+		return 'automatic_retry';
+	}
+
+	$status = phenixsync_get_full_sync_status();
+	return isset( $status['run_id'], $status['source'] ) && (string) $status['run_id'] === (string) $run_id
+		? $status['source']
+		: 'unknown';
+}
+
 /**
  * Store a bounded status snapshot for the active or most recent full sync.
  *
@@ -60,6 +72,7 @@ function phenixsync_update_full_sync_status( $run_id, $changes = array() ) {
 
 	$defaults = array(
 		'run_id'          => $run_id,
+		'source'          => 'unknown',
 		'state'           => 'running',
 		'stage'           => 'initializing_locations',
 		'completed'       => 0,

@@ -100,19 +100,25 @@ add_action( 'wp', 'phenixsync_schedule_locations_sync' );
  *
  * @param string $run_id        Existing run ID when retrying initialization.
  * @param int    $retry_attempt Number of initialization retries already attempted.
+ * @param string $source        Trigger for a new run; preserved across initialization retries.
  * @return string|false Run ID on success, false when skipped or failed.
  */
-function phenixsync_locations_sync_init( $run_id = '', $retry_attempt = 0 ) {
+function phenixsync_locations_sync_init( $run_id = '', $retry_attempt = 0, $source = 'daily' ) {
 	if ( ! phenix_sync_is_enabled() ) {
 		error_log( 'Phenix Sync: Locations sync init skipped (sync disabled).' );
 		return false;
 	}
 
+	$is_new_run = '' === (string) $run_id;
 	$run_id = phenixsync_acquire_full_sync_lock( $run_id );
 
 	if ( ! $run_id ) {
 		error_log( 'Phenix Sync: Locations sync init skipped because another full sync is active.' );
 		return false;
+	}
+
+	if ( $is_new_run ) {
+		phenixsync_update_full_sync_status( $run_id, array( 'source' => $source ) );
 	}
 
 	phenixsync_update_full_sync_status(
@@ -507,7 +513,7 @@ function phenixsync_process_batch( $offset, $run_id = '', $retry_attempt = 0 ) {
 			'retry_attempt'    => absint( $retry_attempt ),
 		)
 	);
-	$sync_result = phenixsync_single_location_sync( $s3_index );
+	$sync_result = phenixsync_single_location_sync( $s3_index, phenixsync_get_pipeline_sync_source( $run_id, $retry_attempt ) );
 
 	if ( ! phenixsync_full_sync_worker_owns_stage( $run_id, 'locations' ) ) {
 		return;
@@ -661,15 +667,21 @@ add_action( 'phenixsync_do_process_batch', 'phenixsync_run_location_pipeline_wor
  * Requests one location and passes that record directly through the update.
  *
  * @param string|int $S3_index The S3_index of the location to sync.
+ * @param string     $source   Trigger recorded in the location history.
  * @return bool True on successful sync attempt, false otherwise.
  */
-function phenixsync_single_location_sync( $S3_index ) {
+function phenixsync_single_location_sync( $S3_index, $source = 'unknown' ) {
 	if ( ! phenix_sync_is_enabled() ) {
 		error_log( 'Phenix Sync: Single location sync skipped (sync disabled).' );
 		return false;
 	}
 
 	$location_request = phenixsync_locations_api_request_with_debug( $S3_index );
+	$location_request['debug']['source'] = $source;
+	$location_request['debug']['requested_location_id'] = (string) $S3_index;
+	if ( 'external' === $source ) {
+		$location_request['debug']['incoming_route'] = '/phenix-sync/v1/location/' . rawurlencode( (string) $S3_index );
+	}
 	$raw_response = $location_request['body'];
 	$locations_array = phenixsync_locations_json_to_php_array( $raw_response );
 	if ( empty( $locations_array ) || ! is_array( $locations_array ) ) {
@@ -746,14 +758,10 @@ function phenixsync_locations_api_request( $s3_index ) {
 function phenixsync_locations_api_request_with_debug( $s3_index, $include_response_preview = true ) {
 	
 	$password = phenix_sync_get_api_password();
-	$base_url = 'https://admin.ginasplatform.com/utilities/phenix_portal_locations_sender.aspx';
+	$base_url = 'https://cache.salonsuitesolutions.com/utilities/phenix_portal_locations_sender.aspx';
 	
 	// build the API url with the base URL and password.
 	$api_url = add_query_arg( 'password', $password, $base_url );
-	
-	// add a query arg with the date and time of the request, with a parameter for unique_string
-	$unique_string = date('YmdHis');
-	$api_url = add_query_arg( 'unique_string', $unique_string, $api_url );
 	
 	// build the API URL (with the s3_index if provided, or without if not)
 	if ( ! empty( $s3_index ) ) {
@@ -765,11 +773,6 @@ function phenixsync_locations_api_request_with_debug( $s3_index, $include_respon
 	$args = array(
 		'timeout'  => 60,
 		'blocking' => true,
-		'headers'  => array(
-			'Cache-Control' => 'no-cache',
-			'Pragma' => 'no-cache',
-			'Expires' => '0',
-		),
 		'method'   => 'GET',
 	);
 
@@ -827,7 +830,7 @@ function phenixsync_locations_api_request_with_debug( $s3_index, $include_respon
 		}
 
 		if ( ! empty( $resync_location_index ) ) {
-			$resync_base = 'https://admin.ginasplatform.com/utilities/phenix_website_resync.aspx';
+			$resync_base = 'https://cache.salonsuitesolutions.com/utilities/phenix_website_resync.aspx';
 			$resync_url  = add_query_arg( 'location_index', $resync_location_index, $resync_base );
 			$message    .= "\n\nResync URL: {$resync_url}";
 		}
@@ -875,7 +878,7 @@ function phenixsync_locations_api_request_with_debug( $s3_index, $include_respon
 	return array( 'body' => $result, 'debug' => $debug );
 }
 
-/** Store the latest five location API diagnostics outside post meta. */
+/** Store location API diagnostics outside post meta using the shared history limit. */
 function phenixsync_save_locations_sync_details_to_location( $post_id, $details ) {
 	phenixsync_save_sync_debug_details( $post_id, 'locations', $details );
 }
@@ -1262,7 +1265,7 @@ add_action( 'rest_api_init', 'phenixsync_register_single_location_sync_endpoint'
  * @return void
  */
 function phenixsync_retry_single_location_sync( $S3_index, $retry_attempt = 1 ) {
-	$result = phenixsync_single_location_sync( $S3_index );
+	$result = phenixsync_single_location_sync( $S3_index, 'automatic_retry' );
 
 	if ( $result ) {
 		return;
@@ -1318,7 +1321,7 @@ function phenixsync_rest_sync_single_location_callback( WP_REST_Request $request
 	set_transient( $transient_key, time(), 10 );
 
 	// Trigger the single location sync
-	$sync_result = phenixsync_single_location_sync( $S3_index );
+	$sync_result = phenixsync_single_location_sync( $S3_index, 'external' );
 
 	if ( $sync_result ) {
 		return new WP_REST_Response( array( 'message' => "Location sync initiated for S3_index: {$S3_index}." ), 200 );

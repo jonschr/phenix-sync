@@ -315,7 +315,7 @@ function phenixsync_process_professionals_queue( $offset, $run_id, $retry_attemp
 			'retry_attempt'    => $retry_attempt,
 		)
 	);
-	$result = phenixsync_sync_individual_location_professionals( $s3_index );
+	$result = phenixsync_sync_individual_location_professionals( $s3_index, phenixsync_get_pipeline_sync_source( $run_id, $retry_attempt ) );
 
 	if ( ! phenixsync_full_sync_worker_owns_stage( $run_id, 'professionals' ) ) {
 		return;
@@ -436,7 +436,7 @@ add_action( 'phenixsync_process_professionals_queue', 'phenixsync_run_profession
  * @return void
  */
 function phenixsync_retry_single_professionals_sync( $s3_index, $retry_attempt = 1 ) {
-	$result = phenixsync_sync_individual_location_professionals( $s3_index );
+	$result = phenixsync_sync_individual_location_professionals( $s3_index, 'automatic_retry' );
 
 	if ( ! is_wp_error( $result ) && false !== $result ) {
 		return;
@@ -464,15 +464,16 @@ add_action( 'phenixsync_retry_single_professionals_sync', 'phenixsync_retry_sing
  * Sync an individual location's professionals.
  *
  * @param string $s3_index The S3 index (s3_location_id) of the location.
+ * @param string $source   Trigger recorded in the location history.
  * @return bool|WP_Error True on success, WP_Error on failure or if API request fails.
  */
-function phenixsync_sync_individual_location_professionals( $s3_index ) {
+function phenixsync_sync_individual_location_professionals( $s3_index, $source = 'unknown' ) {
 	if ( ! phenix_sync_is_enabled() ) {
 		error_log( 'Phenix Sync: Professional sync skipped (sync disabled).' );
 		return false;
 	}
 
-	$raw_response = phenixsync_professionals_api_request( $s3_index );
+	$raw_response = phenixsync_professionals_api_request( $s3_index, $source );
 	$response_bytes = is_string( $raw_response ) ? strlen( $raw_response ) : 0;
 
 	if ( $response_bytes >= MB_IN_BYTES ) {
@@ -613,7 +614,7 @@ function phenixsync_rest_sync_professionals_by_location_callback( WP_REST_Reques
 	set_transient( $rate_limit_transient_key, true, 10 );
 
 	// Directly sync professionals for the given s3_location_id.
-	$result = phenixsync_sync_individual_location_professionals( $s3_location_id );
+	$result = phenixsync_sync_individual_location_professionals( $s3_location_id, 'external' );
 
 	if ( is_wp_error( $result ) ) {
 		phenixsync_schedule_worker_event(
@@ -727,30 +728,27 @@ function phenixsync_professionals_loop_through_locations_and_get_s3_location_ids
 }
 
 /**
- * Function to make an API request for professionals with a custom timeout and POST data.
+ * Request professionals through the provider's cache endpoint.
  *
+ * @param string|int $s3_index Location identifier.
+ * @param string     $source   Trigger recorded in the location history.
  * @return string API response or error message.
  */
-function phenixsync_professionals_api_request( $s3_index ) {
-	$api_url = 'https://admin.ginasplatform.com/utilities/phenix_portal_sender.aspx';
-	
-	// add a query arg with the date and time of the request, with a parameter for unique_string
-	$unique_string = date('YmdHis');
-	$api_url = add_query_arg( 'unique_string', $unique_string, $api_url );
+function phenixsync_professionals_api_request( $s3_index, $source = 'unknown' ) {
+	$api_url = add_query_arg(
+		array(
+			'password'       => phenix_sync_get_api_password(),
+			'location_index' => $s3_index,
+		),
+		'https://cache.salonsuitesolutions.com/utilities/phenix_portal_sender.aspx'
+	);
 
 	set_time_limit( 60 );
-
-	$password = phenix_sync_get_api_password();
 
 	$args = array(
 		'timeout'  => 60,
 		'blocking' => true,
-		'headers'  => array( 'Content-Type' => 'application/x-www-form-urlencoded' ),
-		'method'   => 'POST',
-		'body'     => array(
-			'password' => $password,
-			'location_index' => $s3_index,
-		),
+		'method'   => 'GET',
 	);
 
 	$response = wp_remote_request( $api_url, $args );
@@ -779,7 +777,7 @@ function phenixsync_professionals_api_request( $s3_index ) {
 	}
 	
 	// save some details about how this sync went.
-	phenix_save_pros_sync_details_to_location( $response, $s3_index, $result );
+	phenix_save_pros_sync_details_to_location( $response, $s3_index, $result, $source );
 
 	return $result;
 }
@@ -815,7 +813,7 @@ function phenixsync_process_gallery_data( $gallery_data ) {
 	return $processed_gallery;
 }
 
-function phenix_save_pros_sync_details_to_location( $response, $s3_index, $raw_response = '' ) {
+function phenix_save_pros_sync_details_to_location( $response, $s3_index, $raw_response = '', $source = 'unknown' ) {
 	// use the $s3_index to get the location post ID.
 	$args = array(
 		'post_type'      => 'locations',
@@ -848,6 +846,8 @@ function phenix_save_pros_sync_details_to_location( $response, $s3_index, $raw_r
 	$response_date = is_wp_error( $response ) ? '' : wp_remote_retrieve_header( $response, 'Date' );
 
 	$details = array(
+		'source'               => $source,
+		'requested_location_id'=> (string) $s3_index,
 		'response_code'        => $response_code,
 		'response_time'        => $response_time,
 		'response_time_gmt'    => current_time( 'mysql', true ),
@@ -855,6 +855,9 @@ function phenix_save_pros_sync_details_to_location( $response, $s3_index, $raw_r
 		'response_size'        => $response_size,
 		'response_date'        => $response_date,
 	);
+	if ( 'external' === $source ) {
+		$details['incoming_route'] = '/phenix-sync/v1/professionals/' . rawurlencode( (string) $s3_index );
+	}
 
 	if ( is_wp_error( $response ) ) {
 		$details['request_error'] = $response->get_error_message();
@@ -1284,7 +1287,7 @@ function phenixsync_ajax_sync_professional() {
 	$location_id = sanitize_text_field( $_POST['location_id'] );
 	
 	// Run the sync
-	$result = phenixsync_sync_individual_location_professionals( $location_id );
+	$result = phenixsync_sync_individual_location_professionals( $location_id, 'manual' );
 	
 	if ( is_wp_error( $result ) || false === $result ) {
 		$error_message = is_wp_error( $result ) ? $result->get_error_message() : 'Professional sync failed.';
@@ -1323,7 +1326,7 @@ function phenixsync_ajax_sync_location() {
 	$s3_index = sanitize_text_field( $_POST['s3_index'] );
 	
 	// Use the location-specific sync function
-	$result = phenixsync_single_location_sync( $s3_index );
+	$result = phenixsync_single_location_sync( $s3_index, 'manual' );
 	
 	if ( ! $result ) {
 		phenixsync_schedule_worker_event(

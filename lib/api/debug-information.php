@@ -97,7 +97,8 @@ function phenix_professionals_info_on_locations_callback( $post ) {
 	phenixsync_render_sync_debug_panel(
 		phenixsync_get_sync_debug_details( $post->ID, 'professionals' ),
 		get_post_meta( $post->ID, 's3_index', true ),
-		'professionals'
+		'professionals',
+		$post->ID
 	);
 }
 
@@ -106,33 +107,55 @@ function phenix_locations_sync_debug_information_callback( $post ) {
 	phenixsync_render_sync_debug_panel(
 		phenixsync_get_sync_debug_details( $post->ID, 'locations' ),
 		get_post_meta( $post->ID, 's3_index', true ),
-		'locations'
+		'locations',
+		$post->ID
 	);
 }
 
 /** Render a compact, readable history of sync requests. */
-function phenixsync_render_sync_debug_panel( $details, $s3_index, $sync_type ) {
+function phenixsync_render_sync_debug_panel( $details, $s3_index, $sync_type, $location_post_id = 0 ) {
 	if ( ! is_array( $details ) || empty( $details ) ) {
 		echo '<p>No ' . esc_html( $sync_type ) . ' sync requests have been recorded for this location yet.</p>';
 		return;
 	}
 
 	echo '<p><strong>Location S3 Index:</strong> ' . esc_html( $s3_index ? $s3_index : 'n/a' ) . '</p>';
-	echo '<table class="widefat striped phenixsync-debug-table"><thead><tr><th>Details</th><th>When</th><th>Result</th><th>Response</th><th>Records</th></tr></thead><tbody>';
+	echo '<table class="widefat striped phenixsync-debug-table"><thead><tr><th>Details</th><th>When</th><th>Source</th><th>Location ID</th><th>Result</th><th>Response</th><th>Records</th></tr></thead><tbody>';
+	$source_labels = array(
+		'daily'           => 'Daily',
+		'manual'          => 'Manual backend',
+		'external'        => 'External request',
+		'automatic_retry' => 'Automatic retry',
+	);
+	$diff_modal_id = 'phenixsync-differences-' . sanitize_html_class( $sync_type );
 	$modals = '';
 	foreach ( $details as $index => $request ) {
 		if ( ! is_array( $request ) ) {
 			continue;
 		}
+		$source_label = $source_labels[ $request['source'] ?? '' ] ?? 'Unknown';
 		$code = isset( $request['response_code'] ) ? (string) $request['response_code'] : 'n/a';
 		$shape = isset( $request['response_shape'] ) ? $request['response_shape'] : 'n/a';
 		$count = 'professionals' === $sync_type ? ( isset( $request['professional_count'] ) ? $request['professional_count'] : 0 ) : ( isset( $request['location_count'] ) ? $request['location_count'] : 0 );
 		$modal_id = 'phenixsync-debug-modal-' . sanitize_html_class( $sync_type ) . '-' . absint( $index );
-		echo '<tr><td><a href="#' . esc_attr( $modal_id ) . '" class="phenixsync-debug-modal-open">View details</a></td><td>' . esc_html( phenixsync_format_debug_time( $request ) ) . '</td><td>' . esc_html( $code ) . '</td><td>' . esc_html( $shape ) . '</td><td>' . esc_html( $count ) . '</td></tr>';
+		$diff_link = $location_post_id ? '<br><a href="#' . esc_attr( $diff_modal_id ) . '" class="phenixsync-debug-modal-open" data-phenixsync-diff data-post-id="' . absint( $location_post_id ) . '" data-sync-type="' . esc_attr( $sync_type ) . '" data-entry-hash="' . esc_attr( hash( 'sha256', wp_json_encode( $request ) ) ) . '">View differences</a>' : '';
+		if ( $location_post_id ) {
+			if ( ! isset( $details[ $index + 1 ] ) ) {
+				$diff_link = '<br><span>No earlier response</span>';
+			} else {
+				$changes = phenixsync_compare_debug_responses( $details[ $index + 1 ], $request, $sync_type );
+				if ( is_wp_error( $changes ) ) {
+					$diff_link = '<br><span title="' . esc_attr( $changes->get_error_message() ) . '">Comparison unavailable</span>';
+				} elseif ( ! $changes ) {
+					$diff_link = '<br><span>No differences found</span>';
+				}
+			}
+		}
+		echo '<tr><td><a href="#' . esc_attr( $modal_id ) . '" class="phenixsync-debug-modal-open">View details</a>' . $diff_link . '</td><td>' . esc_html( phenixsync_format_debug_time( $request ) ) . '</td><td>' . esc_html( $source_label ) . '</td><td>' . esc_html( $request['requested_location_id'] ?? 'Unknown' ) . '</td><td>' . esc_html( $code ) . '</td><td>' . esc_html( $shape ) . '</td><td>' . esc_html( $count ) . '</td></tr>';
 		ob_start();
 		echo '<div id="' . esc_attr( $modal_id ) . '" class="phenixsync-debug-modal" role="dialog" aria-modal="true" aria-labelledby="' . esc_attr( $modal_id ) . '-title" aria-hidden="true" hidden><div class="phenixsync-debug-modal-backdrop" data-phenixsync-modal-close></div><div class="phenixsync-debug-modal-dialog" role="document" tabindex="-1"><div class="phenixsync-debug-modal-header"><h2 id="' . esc_attr( $modal_id ) . '-title">' . esc_html( ucfirst( $sync_type ) ) . ' sync request</h2><button type="button" class="button-link phenixsync-debug-modal-close" aria-label="Close details" data-phenixsync-modal-close>&times;</button></div><div class="phenixsync-debug-modal-content">';
 		echo '<dl class="phenixsync-debug-details">';
-		foreach ( array( 'response_size' => 'Response size', 'raw_response_preview_bytes' => 'Saved response bytes', 'raw_response_compressed_bytes' => 'Compressed bytes', 'raw_response_preview_truncated' => 'Preview truncated', 'api_status' => 'API status', 'request_error' => 'Request error', 'json_error' => 'JSON error', 'top_level_keys' => 'Top-level keys' ) as $key => $label ) {
+		foreach ( array( 'requested_location_id' => 'Requested location ID', 'incoming_route' => 'Incoming REST route', 'response_size' => 'Response size', 'raw_response_preview_bytes' => 'Saved response bytes', 'raw_response_compressed_bytes' => 'Compressed bytes', 'raw_response_preview_truncated' => 'Preview truncated', 'api_status' => 'API status', 'request_error' => 'Request error', 'json_error' => 'JSON error', 'top_level_keys' => 'Top-level keys' ) as $key => $label ) {
 			$detail_value = $request[ $key ] ?? '';
 
 			if ( empty( $detail_value ) && 0 !== $detail_value && '0' !== $detail_value ) {
@@ -153,6 +176,9 @@ function phenixsync_render_sync_debug_panel( $details, $s3_index, $sync_type ) {
 		$modals .= ob_get_clean();
 	}
 	echo '</tbody></table>';
+	if ( $location_post_id ) {
+		$modals .= '<div id="' . esc_attr( $diff_modal_id ) . '" class="phenixsync-debug-modal" role="dialog" aria-modal="true" aria-labelledby="' . esc_attr( $diff_modal_id ) . '-title" aria-hidden="true" hidden><div class="phenixsync-debug-modal-backdrop" data-phenixsync-modal-close></div><div class="phenixsync-debug-modal-dialog" role="document" tabindex="-1"><div class="phenixsync-debug-modal-header"><h2 id="' . esc_attr( $diff_modal_id ) . '-title">' . esc_html( ucfirst( $sync_type ) ) . ' response differences</h2><button type="button" class="button-link phenixsync-debug-modal-close" aria-label="Close differences" data-phenixsync-modal-close>&times;</button></div><div class="phenixsync-debug-modal-content" data-phenixsync-diff-content aria-live="polite"></div></div></div>';
+	}
 	echo $modals; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Generated and escaped above.
 }
 

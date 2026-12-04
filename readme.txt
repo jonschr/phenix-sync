@@ -5,7 +5,7 @@ Tags: comments, spam
 Requires at least: 5.9
 Tested up to: 6.7.1
 Requires PHP: 7.4
-Stable tag: 1.6.2
+Stable tag: 1.7.0
 License: GPLv2 or later
 License URI: http://www.gnu.org/licenses/gpl-2.0.html
 
@@ -36,6 +36,15 @@ directory take precedence. For example, `/assets/screenshot-1.png` would win ove
 2. This is the second screen shot
 
 == Changelog ==
+
+= 1.7.0 =
+
+* Switched location and professional API fetches to cache.salonsuitesolutions.com using GET requests without timestamp parameters or no-cache headers.
+* Updated notification resync links to use the cache hostname.
+* Recorded daily, manual backend, external request, and automatic retry sources, plus the requested location ID and external REST route in sync history.
+* Increased retained history to 10 responses per location and sync type.
+* Added response comparisons limited to site-relevant fields, grouped by record ID, with unchanged entries labeled “No differences found.”
+* Fixed numeric S3 index searches in the Locations admin when Relevanssi admin search is enabled.
 
 = 1.6.2 =
 
